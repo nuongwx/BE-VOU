@@ -78,4 +78,10 @@ export class QuizGameResolver {
   findQuizByUser(@Args('userId', { type: () => Int }) userId: number) {
     return this.quizGameService.findAll(2, 0);
   }
+
+  @Query(() => String, { name: 'script' })
+  generateScript(@Args('quizGameId', { type: () => Int }) quizGameId: number) {
+    console.log('quizGameId', quizGameId);
+    return this.quizGameService.createVideo(quizGameId);
+  }
 }
