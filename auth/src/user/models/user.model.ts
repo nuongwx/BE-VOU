@@ -9,25 +9,25 @@ export class User {
   @Field(() => Int)
   id: number;
 
-  @Field()
+  @Field({ nullable: true })
   name: string;
 
-  @Field()
+  @Field({ nullable: true })
   userName: string;
 
-  @Field()
+  @Field({ nullable: true })
   phoneNumber: string;
 
-  @Field()
+  @Field({ nullable: true })
   email: string;
 
   @Field({ nullable: true })
   avatar?: string;
 
-  @Field(() => Role)
+  @Field(() => Role, { nullable: true })
   role: Role;
 
-  @Field()
+  @Field({ nullable: true })
   isActive: boolean;
 
   @Field({ nullable: true })
@@ -39,13 +39,13 @@ export class User {
   @Field({ nullable: true })
   OTP?: string;
 
-  @Field(() => OTPMethod)
+  @Field(() => OTPMethod, { nullable: true })
   OTP_method: OTPMethod;
 
-  @Field()
+  @Field({ nullable: true })
   dateOfBirth: Date;
 
-  @Field(() => Sex)
+  @Field(() => Sex, { nullable: true })
   sex: Sex;
 
   // @Field({ nullable: true })

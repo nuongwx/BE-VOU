@@ -5,6 +5,7 @@ import {
   MessageBody,
   ConnectedSocket,
   OnGatewayDisconnect,
+  OnGatewayConnection,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { QuestionService } from './question.service';
@@ -127,13 +128,24 @@ export class TransformInterceptor implements PipeTransform {
   }
 }
 
+const DEBUG = 'debug';
+const BROADCAST = 'broadcast';
+const REGISTER_PLAYER = 'registerPlayer';
+const START_GAME = 'startGame';
+const END_GAME = 'endGame';
+const ANSWER = 'answer';
+
+let gameStarted = false;
+
 @WebSocketGateway({
   cors: {
     origin: '*',
   },
 })
 @UseInterceptors(SocketAuthInterceptor)
-export class QuestionGateway implements OnGatewayDisconnect {
+export class QuestionGateway
+  implements OnGatewayConnection, OnGatewayDisconnect
+{
   @WebSocketServer()
   server: Server;
 
@@ -144,16 +156,21 @@ export class QuestionGateway implements OnGatewayDisconnect {
     private readonly schedulerRegistry: SchedulerRegistry,
   ) {}
 
+  handleConnection(client: any, ...args: any[]) {
+    console.log('Client connected', client.handshake);
+    console.log(args);
+  }
+
   handleDisconnect(client: any) {
     console.log(client.handshake.auth); // ????
     console.log('Client disconnected', client.id);
     connectedClients.delete(client.handshake.auth.username);
   }
 
-  @SubscribeMessage('debug')
+  @SubscribeMessage(DEBUG)
   // print the username and data received from the interceptor
   handleDebug(client: Socket) {
-    console.log('Debug', client.handshake.auth);
+    console.log(DEBUG, client.handshake.auth);
 
     console.log('connectedClients');
     connectedClients.forEach((value, key) => {
@@ -164,15 +181,15 @@ export class QuestionGateway implements OnGatewayDisconnect {
   // @Interval(1000)
   async info() {
     // emit to all clients total socket connections
-    this.server.emit('broadcast', {
+    this.server.emit(BROADCAST, {
       totalConnections: this.server.engine.clientsCount,
     });
-    this.server.emit('debug', {
+    this.server.emit(DEBUG, {
       totalConnections: this.server.engine.clientsCount,
     });
   }
 
-  @SubscribeMessage('registerPlayer')
+  @SubscribeMessage(REGISTER_PLAYER)
   async handleRegisterPlayer(client: Socket, data: string) {
     data = client.handshake.auth.username;
 
@@ -187,10 +204,15 @@ export class QuestionGateway implements OnGatewayDisconnect {
     });
   }
 
-  @SubscribeMessage('startGame')
+  @SubscribeMessage(START_GAME)
   async handleStartGame() {
+    if (gameStarted) {
+      console.log('Game already started');
+      return;
+    }
+
     // start the game
-    this.server.emit('startGame', { gameId: quizGameId });
+    this.server.emit(START_GAME, { gameId: quizGameId });
     console.log('Game started');
 
     // start the question loop
@@ -233,11 +255,13 @@ export class QuestionGateway implements OnGatewayDisconnect {
     }
   }
 
-  @SubscribeMessage('endGame')
+  @SubscribeMessage(END_GAME)
   async handleEndGame() {
     // end the game
-    this.server.emit('endGame', { gameId: quizGameId });
+    gameStarted = false;
+    this.server.emit(END_GAME, { gameId: quizGameId });
     this.schedulerRegistry.getTimeouts().forEach((timeout) => {
+      console.log('Clearing timeout', timeout);
       clearTimeout(timeout);
     });
   }
@@ -251,26 +275,53 @@ export class QuestionGateway implements OnGatewayDisconnect {
     };
 
     // emit the result to the client
-    for (const [identifier, client] of connectedClients) {
-      if (incorrectClients.has(identifier)) {
+    // for (const [identifier, client] of connectedClients) {
+    //   if (incorrectClients.has(identifier)) {
+    //     this.server
+    //       .to(client.id)
+    //       .emit('result', { correct: false, questionSumary });
+    //     console.log('Incorrect', identifier);
+    //   } else if (correctClients.has(identifier)) {
+    //     this.server
+    //       .to(client.id)
+    //       .emit('result', { correct: true, questionSumary });
+    //     console.log('Correct', identifier);
+    //   } else {
+    //     this.server.to(client.id).emit('result', {
+    //       correct: false,
+    //       message: 'No answer submitted',
+    //       questionSumary,
+    //     });
+    //     console.log('No answer', identifier);
+    //   }
+    // }
+
+    incorrectClients.forEach((identifier) => {
+      this.server
+        .to(connectedClients.get(identifier).id)
+        .emit('result', { correct: false, questionSumary });
+      console.log('Incorrect', identifier);
+    });
+
+    correctClients.forEach((identifier) => {
+      this.server
+        .to(connectedClients.get(identifier).id)
+        .emit('result', { correct: true, questionSumary });
+      console.log('Correct', identifier);
+    });
+
+    // also send the result to the clients that did not submit an answer
+    connectedClients.forEach((client, identifier) => {
+      if (
+        !correctClients.has(identifier) &&
+        !incorrectClients.has(identifier)
+      ) {
         this.server
           .to(client.id)
           .emit('result', { correct: false, questionSumary });
-        console.log('Incorrect', identifier);
-      } else if (correctClients.has(identifier)) {
-        this.server
-          .to(client.id)
-          .emit('result', { correct: true, questionSumary });
-        console.log('Correct', identifier);
-      } else {
-        this.server.to(client.id).emit('result', {
-          correct: false,
-          message: 'No answer submitted',
-          questionSumary,
-        });
         console.log('No answer', identifier);
       }
-    }
+    });
 
     // filter, keep only the clients that are correct
     connectedClients.forEach((client, identifier) => {
@@ -286,7 +337,7 @@ export class QuestionGateway implements OnGatewayDisconnect {
     }
   }
 
-  @SubscribeMessage('answer')
+  @SubscribeMessage(ANSWER)
   async handleAnswer(
     @ConnectedSocket()
     client: Socket,
@@ -294,7 +345,7 @@ export class QuestionGateway implements OnGatewayDisconnect {
     data: { questionId: number; answerId: number; timestamp: number },
   ) {
     const identifier = client.handshake.auth.username;
-    console.log('Answer', identifier, data);
+    console.log(ANSWER, identifier, data);
     // check if the user is in the list of players
     if (!connectedClients.has(identifier)) {
       client.emit('answerAck', {
